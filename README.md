@@ -90,7 +90,7 @@ Plataforma completa de vendas on-line para uma loja de **materiais de construç�
 | Área | Ferramentas |
 |---|---|
 | Interface | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui |
-| Dados e formulários | TanStack Query, React Hook Form, Zod |
+| Dados e formulários | TanStack Query, React Hook Form |
 | Gráficos e relatórios | Recharts, exportação para CSV, Excel e PDF |
 | Banco e autenticação | Supabase (PostgreSQL, Auth, Row Level Security, funções RPC) |
 | Servidor complementar | Endpoints PHP na hospedagem (temas, configurações, e-mail, push, analytics) |
@@ -119,11 +119,56 @@ Plataforma completa de vendas on-line para uma loja de **materiais de construç�
 
 ## Segurança
 
-- Row Level Security em todas as tabelas, com funções privilegiadas restritas e validadas.
-- Endpoints de escrita só para administradores autenticados e só a partir do próprio site.
-- Histórico de alterações que não pode ser editado nem apagado; campos sensíveis aparecem ocultos.
-- Cabeçalhos de segurança (HSTS, Permissions-Policy, nosniff) e publicação por FTP criptografado (FTPS).
-- Dependências auditadas e testes automatizados rodando sem acesso à internet.
+A segurança foi tratada desde o início e revisada com base no **OWASP Top 10**. As medidas abaixo estão em produção.
+
+### Controle de acesso
+- **Row Level Security (RLS) no PostgreSQL:** cada tabela tem políticas que definem quem pode ler ou alterar cada linha. Isso é garantido pelo banco, e não só escondendo botões na interface.
+- **Quatro perfis com permissões separadas:** cliente, vendedor, motorista e administrador. O motorista só enxerga as entregas atribuídas a ele, e o cliente só vê os próprios pedidos e endereços.
+- **Funções privilegiadas do banco protegidas:** todas conferem o perfil de quem chama e têm o caminho de busca (`search_path`) fixado, o que impede o sequestro de funções. As funções administrativas não podem ser executadas por visitantes não logados.
+- **Endpoints de escrita do servidor PHP:** exigem um administrador autenticado (a sessão é conferida no Supabase) e só aceitam chamadas vindas do próprio site.
+
+### Integridade dos pedidos e preços
+- **O servidor decide o valor final do pedido.** Uma função no banco recalcula o preço de cada item, os descontos da campanha, os cupons, o desconto do PIX e o frete. Se alguém mexer no navegador ou na requisição, o preço cobrado não muda.
+- **O frete é calculado no servidor** a partir do endereço salvo do próprio cliente. Não é possível usar o endereço de outra pessoa nem informar um valor de frete por conta própria.
+- **Estoque com trava por linha:** as linhas são travadas durante o pedido (`SELECT … FOR UPDATE`), então duas compras simultâneas não vendem a mesma unidade.
+- **Regras de consistência no banco:** restrições `CHECK` impedem valores inválidos, como preço ou quantidade negativos.
+
+### Auditoria e rastreabilidade
+- **Histórico de alterações gravado pelo próprio banco**, por gatilhos. Registra quem mudou, o quê, quando, e o valor antes e depois: campanha, preços, cupons, frete, configurações e permissões da equipe.
+- **Ninguém consegue editar ou apagar esse histórico pelo site**, nem um administrador. As permissões de alteração foram revogadas no banco.
+- **Campos sensíveis**, como chaves, tokens e senhas, aparecem como "(oculto)" no histórico.
+- **Edição concorrente protegida:** se duas pessoas editam a campanha ao mesmo tempo, o servidor recusa a gravação feita sobre uma versão desatualizada, em vez de sobrescrever em silêncio. Antes de cada gravação, a versão anterior é guardada como cópia de segurança.
+
+### Proteção contra injeção e conteúdo malicioso
+- **Dados de entrada validados e limitados no servidor:** listas fixas de campos aceitos, limpeza de HTML e tamanho máximo para cada campo.
+- **Consultas ao banco parametrizadas** (cliente Supabase e funções RPC), sem montar SQL a partir de texto digitado.
+- **E-mails recebidos abertos com isolamento:** o HTML aparece numa moldura isolada (`iframe sandbox`), sem execução de scripts. Anexos são sempre baixados, nunca abertos direto no navegador.
+- **E-mails enviados:** o texto é escapado e os destinatários são validados antes do envio.
+
+### Segredos e configuração
+- **Nenhuma chave privilegiada vai para o navegador.** Chaves de serviço, senhas de e-mail e chaves de notificação ficam numa pasta fora da área pública do servidor.
+- **Rotinas automáticas** (como o envio de notificações) são protegidas por um segredo, comparado em tempo constante.
+- **Nenhuma senha no código:** os scripts de publicação leem as credenciais de um arquivo local que não é versionado.
+
+### Transporte e navegador
+- **HTTPS obrigatório**, com redirecionamento automático e **HSTS**.
+- **Cabeçalhos de segurança:**
+  - `X-Frame-Options`, contra clickjacking;
+  - `X-Content-Type-Options: nosniff`;
+  - `Referrer-Policy`;
+  - `Permissions-Policy`, que bloqueia câmera, microfone, USB e outros recursos que o site não usa.
+- **CORS restrito:** só a leitura é aberta. A gravação só é aceita a partir do próprio domínio.
+- **Publicação por FTPS (FTP criptografado)**, com verificação do certificado do servidor.
+
+### Privacidade (LGPD)
+- **Análise de acessos própria**, sem enviar dados de visitantes a ferramentas de terceiros.
+- **O IP do visitante não é gravado.** Ele serve só para estimar a cidade, numa base de dados local, e para limitar abusos.
+- **O contador de acessos** aceita apenas chamadas do próprio site, limita o número de eventos por visitante e descarta robôs.
+
+### Qualidade e manutenção
+- **Mais de 460 testes automatizados** (Vitest e Testing Library), incluindo testes das proteções de segurança. Eles rodam sem acesso à internet, para nunca tocar em dados reais.
+- **Dependências revisadas** com `audit`, e as versões vulneráveis foram atualizadas.
+- **Mudanças no banco versionadas** em mais de 100 migrações SQL.
 
 ---
 
